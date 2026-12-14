@@ -1,0 +1,6 @@
+dist/
+.release/
+.task/
+*.log
+/sbom.json
+.DS_Store

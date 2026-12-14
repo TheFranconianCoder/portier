@@ -1,0 +1,42 @@
+version: "2"
+
+linters:
+  default: none
+  enable:
+    - errcheck
+    - govet
+    - ineffassign
+    - staticcheck
+    - unused
+    - bodyclose
+    - durationcheck
+    - errname
+    - errorlint
+    - makezero
+    - nilerr
+    - noctx
+    - prealloc
+    - predeclared
+    - unconvert
+    - unparam
+    - whitespace
+  settings:
+    errcheck:
+      check-blank: false
+      exclude-functions:
+        - (io.Closer).Close
+    govet:
+      enable-all: true
+      disable:
+        - fieldalignment
+        - shadow
+    staticcheck:
+      checks:
+        - all
+  exclusions:
+    rules:
+      - path: _test\.go
+        linters:
+          - errcheck
+          - noctx
+          - unparam

@@ -1,0 +1,14 @@
+[tools]
+go = "1.27.3"
+golangci-lint = "2.15.0"
+gofumpt = "0.12.0"
+lefthook = "2.2.2"
+github-cli = "2.103.3"
+task = "3.54.0"
+syft = "1.55.0"
+grype = "0.121.0"
+grant = "0.6.8"
+
+[tool_alias]
+"golangci-lint" = "go:github.com/golangci/golangci-lint/v2/cmd/golangci-lint"
+"gofumpt" = "go:mvdan.cc/gofumpt"

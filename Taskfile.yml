@@ -1,0 +1,75 @@
+version: "3"
+
+# Portier is CGO-free end to end: one static binary, no native window.
+env:
+  CGO_ENABLED: "0"
+
+vars:
+  VERSION: '{{default "dev" .VERSION}}'
+
+tasks:
+  build:
+    desc: Build the static binary
+    cmd: go build -trimpath -ldflags "-s -w -X github.com/TheFranconianCoder/portier/internal/version.Version={{.VERSION}}" -o dist/portier ./cmd/portier
+
+  test:
+    desc: Run the test suite
+    cmd: go test ./...
+
+  vet:
+    desc: Run go vet
+    cmd: go vet ./...
+
+  lint:
+    desc: Run golangci-lint
+    cmd: golangci-lint run
+
+  fmt:
+    desc: Format the tree
+    cmd: gofmt -w .
+
+  format:check:
+    desc: Fail when a Go file is not gofmt-clean
+    cmds:
+      - test -z "$(gofmt -l .)" || { gofmt -l .; echo "run task fmt"; exit 1; }
+
+  install:
+    desc: Install the CLI into GOBIN
+    cmd: go install ./cmd/portier
+
+  run:
+    desc: Run the daemon in the foreground
+    cmd: go run ./cmd/portier serve
+
+  cross:
+    desc: Build linux, darwin and windows binaries
+    cmds:
+      - GOOS=linux GOARCH=amd64 go build -trimpath -ldflags "-s -w" -o dist/portier-linux-amd64 ./cmd/portier
+      - GOOS=linux GOARCH=arm64 go build -trimpath -ldflags "-s -w" -o dist/portier-linux-arm64 ./cmd/portier
+      - GOOS=darwin GOARCH=amd64 go build -trimpath -ldflags "-s -w" -o dist/portier-darwin-amd64 ./cmd/portier
+      - GOOS=darwin GOARCH=arm64 go build -trimpath -ldflags "-s -w" -o dist/portier-darwin-arm64 ./cmd/portier
+      - GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "-s -w" -o dist/portier-windows-amd64.exe ./cmd/portier
+
+  check:
+    desc: Run the full quality gate (format, vet, tests, lint)
+    cmds:
+      - task: format:check
+      - go vet ./...
+      - task: test
+      - task: lint
+
+  audit:
+    desc: Supply-chain scan (SBOM + vulnerabilities + licenses)
+    cmds:
+      - syft dir:. --exclude './.git/**' --exclude './dist/**' -o cyclonedx-json=sbom.json
+      - defer: rm -f sbom.json
+      - grype sbom.json
+      - grant check sbom.json
+
+  hooks:
+    desc: Install Git hooks via lefthook
+    cmd: lefthook install
+
+  clean:
+    desc: Remove build output
+    cmd: rm -rf dist
