@@ -82,7 +82,17 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	st := h.app.Status()
 	if st.State != supervisor.StateReady {
-		h.app.Start("request")
+		// A request starts a stopped app, but it must not undo a stop that is
+		// already in progress. In particular, replacing a registration closes
+		// the old supervisor while its origin is still draining; reviving it
+		// there leaves an untracked process behind.
+		if st.State != supervisor.StateStopping {
+			h.app.Start("request")
+		}
+		if st.State == supervisor.StateStopping {
+			h.unavailable(w, r)
+			return
+		}
 		if wantsDocument(r) {
 			ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 			err := h.app.WaitReady(ctx)

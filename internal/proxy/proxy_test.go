@@ -149,6 +149,26 @@ func newProxy(t *testing.T, app *fakeApp) *httptest.Server {
 	return httptest.NewServer(handler)
 }
 
+func TestProxyDoesNotRestartStoppingApp(t *testing.T) {
+	sock, closeUpstream := upstream(t)
+	defer closeUpstream()
+	app := newFakeApp(dialUnix(sock), supervisor.StateStopping)
+	srv := newProxy(t, app)
+	defer srv.Close()
+
+	resp, err := http.Get(srv.URL + "/hello")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusServiceUnavailable {
+		t.Fatalf("status = %d, want 503", resp.StatusCode)
+	}
+	if starts := app.startsCount(); starts != 0 {
+		t.Fatalf("Start called %d times while stopping", starts)
+	}
+}
+
 func TestProxyForwardsAndStreams(t *testing.T) {
 	sock, closeUpstream := upstream(t)
 	defer closeUpstream()

@@ -1,4 +1,14 @@
-# Portier
+<h1 align="center">Portier</h1>
+
+<p align="center"><em>A local desktop agent for Go apps with a browser UI.</em></p>
+
+<p align="center">
+  <a href="https://go.dev"><img src="https://img.shields.io/badge/Go-1.27-00ADD8?logo=go&logoColor=white" alt="Go 1.27"></a>
+  <a href="https://github.com/TheFranconianCoder/portier/releases"><img src="https://img.shields.io/github/v/release/TheFranconianCoder/portier?include_prereleases&amp;label=release" alt="Release"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MPL--2.0-blue" alt="MPL-2.0"></a>
+  <a href="#platform-notes"><img src="https://img.shields.io/badge/platform-Linux%20%2B%20macOS%20%2B%20Windows-0078D6?logo=windows&logoColor=white" alt="Linux, macOS and Windows"></a>
+  <a href="#platform-notes"><img src="https://img.shields.io/badge/desktop-loopback%20default-2ea44f" alt="Desktop, loopback default"></a>
+</p>
 
 Portier is a local desktop agent for Go apps with a browser UI. It owns one
 stable loopback origin per app, starts the app on demand, and proxies HTTP over

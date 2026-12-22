@@ -71,9 +71,11 @@ type Supervisor struct {
 	opts Options
 	log  *slog.Logger
 
+	opMu       sync.Mutex // serialises Stop, Close and Restart
 	mu         sync.Mutex
 	state      State
 	desired    bool
+	closed     bool
 	cmd        *exec.Cmd
 	pid        int
 	startedAt  time.Time
@@ -101,6 +103,10 @@ func New(opts Options) *Supervisor {
 // process becoming ready.
 func (s *Supervisor) Start(reason string) {
 	s.mu.Lock()
+	if s.closed {
+		s.mu.Unlock()
+		return
+	}
 	s.desired = true
 	s.generation++
 	if s.state == StateStarting || s.state == StateReady {
@@ -121,7 +127,7 @@ func (s *Supervisor) Start(reason string) {
 
 func (s *Supervisor) launch(reason string) {
 	s.mu.Lock()
-	if s.state != StateStarting {
+	if s.closed || s.state != StateStarting {
 		s.mu.Unlock()
 		return
 	}
@@ -191,7 +197,7 @@ func (s *Supervisor) wait(cmd *exec.Cmd, logFile *os.File, done chan struct{}) {
 		s.mu.Unlock()
 		return
 	}
-	expected := s.state == StateStopping || !s.desired
+	expected := s.closed || s.state == StateStopping || !s.desired
 	s.cmd = nil
 	s.pid = 0
 	s.tcpAddr = ""
@@ -209,14 +215,14 @@ func (s *Supervisor) wait(cmd *exec.Cmd, logFile *os.File, done chan struct{}) {
 		s.lastErr = "exited"
 	}
 	s.log.Warn("app exited unexpectedly", "app", s.opts.Manifest.Name, "err", err, "failures", s.failures)
-	retry := s.desired && s.failures <= maxConsecutiveFailures
+	retry := !s.closed && s.desired && s.failures <= maxConsecutiveFailures
 	backoff := backoff(s.failures)
 	s.mu.Unlock()
 
 	if retry {
 		time.AfterFunc(backoff, func() {
 			s.mu.Lock()
-			ok := s.desired && s.state == StateFailed
+			ok := !s.closed && s.desired && s.state == StateFailed
 			s.mu.Unlock()
 			if ok {
 				s.Start("restart")
@@ -275,6 +281,10 @@ func (s *Supervisor) waitReady(done chan struct{}) {
 			_ = resp.Body.Close()
 			if resp.StatusCode == http.StatusOK && !lifecycleStarting(body) {
 				s.mu.Lock()
+				if s.closed || s.state != StateStarting {
+					s.mu.Unlock()
+					return
+				}
 				s.state = StateReady
 				s.failures = 0
 				s.appVersion = jsonString(body, "version")
@@ -345,6 +355,12 @@ func (s *Supervisor) WaitReady(ctx context.Context) error {
 // Stop asks the app to quit, then terminates it. A clean stop is sticky: a
 // crash restarts, a deliberate stop does not.
 func (s *Supervisor) Stop(ctx context.Context) error {
+	s.opMu.Lock()
+	defer s.opMu.Unlock()
+	return s.stop(ctx)
+}
+
+func (s *Supervisor) stop(ctx context.Context) error {
 	s.mu.Lock()
 	s.desired = false
 	if s.idleTimer != nil {
@@ -400,7 +416,7 @@ func (s *Supervisor) Stop(ctx context.Context) error {
 	s.pid = 0
 	s.tcpAddr = ""
 	s.state = StateStopped
-	resume := s.desired
+	resume := s.desired && !s.closed
 	s.mu.Unlock()
 	s.log.Info("app stopped", "app", s.opts.Manifest.Name)
 	if resume {
@@ -411,7 +427,9 @@ func (s *Supervisor) Stop(ctx context.Context) error {
 
 // Restart stops and starts the app.
 func (s *Supervisor) Restart(ctx context.Context) error {
-	if err := s.Stop(ctx); err != nil {
+	s.opMu.Lock()
+	defer s.opMu.Unlock()
+	if err := s.stop(ctx); err != nil {
 		return err
 	}
 	s.Start("restart")
@@ -498,7 +516,7 @@ func (s *Supervisor) idleStop(generation int) {
 	s.mu.Lock()
 	// A Start or Restart after the timer was armed invalidates the stop. Without
 	// this, a restart racing the idle timer could start the app twice.
-	if generation != s.generation || s.active != 0 || s.state != StateReady || !s.desired || s.opts.Manifest.Mode != manifest.ModeLazy {
+	if s.closed || generation != s.generation || s.active != 0 || s.state != StateReady || !s.desired || s.opts.Manifest.Mode != manifest.ModeLazy {
 		s.mu.Unlock()
 		return
 	}
@@ -525,11 +543,23 @@ func (s *Supervisor) DialContext(ctx context.Context, network, addr string) (net
 	return d.DialContext(ctx, "tcp", tcp)
 }
 
-// Close stops the app without a restart.
+// Close retires the supervisor permanently and stops its process. Unlike Stop,
+// a concurrent Start can never revive it: the manager drops its reference to a
+// replaced or unregistered app, so a restarted process would leak.
 func (s *Supervisor) Close() {
+	s.mu.Lock()
+	s.closed = true
+	s.desired = false
+	if s.idleTimer != nil {
+		s.idleTimer.Stop()
+		s.idleTimer = nil
+	}
+	s.mu.Unlock()
+	s.opMu.Lock()
+	defer s.opMu.Unlock()
 	ctx, cancel := context.WithTimeout(context.Background(), s.opts.StopTimeout+2*time.Second)
 	defer cancel()
-	_ = s.Stop(ctx)
+	_ = s.stop(ctx)
 }
 
 func (s *Supervisor) fail(err error) {
@@ -537,7 +567,7 @@ func (s *Supervisor) fail(err error) {
 	s.state = StateFailed
 	s.lastErr = err.Error()
 	s.failures++
-	retry := s.desired && s.failures <= maxConsecutiveFailures
+	retry := !s.closed && s.desired && s.failures <= maxConsecutiveFailures
 	backoff := backoff(s.failures)
 	pid := s.pid
 	s.mu.Unlock()
@@ -548,7 +578,7 @@ func (s *Supervisor) fail(err error) {
 	if retry {
 		time.AfterFunc(backoff, func() {
 			s.mu.Lock()
-			ok := s.desired && s.state == StateFailed
+			ok := !s.closed && s.desired && s.state == StateFailed
 			s.mu.Unlock()
 			if ok {
 				s.Start("retry")

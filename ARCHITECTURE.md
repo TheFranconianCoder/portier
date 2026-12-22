@@ -50,6 +50,10 @@ already on portier's origin, so starting the app is a same-origin POST.
 - Start: spawn, wait for the socket (or the TCP ready file), poll the health
   path until `lifecycle` is not `starting`.
 - Stop: `POST <quit>`, then `SIGTERM`, then kill after the timeout.
+- Retire: replacing or unregistering an app closes its origin listener and
+  server first, then permanently closes the supervisor. A retired supervisor
+  never accepts a late start. Requests that arrive while an app is stopping do
+  not revive it.
 - Readiness failure: the app is marked `failed`, killed and retried with
   exponential backoff, at most five consecutive failures.
 

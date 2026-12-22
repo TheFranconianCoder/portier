@@ -324,16 +324,16 @@ func (m *Manager) previousOrigin(name string, old *running) string {
 }
 
 func (m *Manager) stopRunning(r *running) {
-	r.sup.Close()
+	// Stop accepting and serving requests before retiring the supervisor. While
+	// the origin still served, a request could restart the app that is being
+	// stopped and leave a supervisor that the manager no longer tracks.
 	if r.srv != nil {
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-		_ = r.srv.Shutdown(ctx)
-		cancel()
 		_ = r.srv.Close()
 	}
 	if r.ln != nil {
 		_ = r.ln.Close()
 	}
+	r.sup.Close()
 }
 
 // List implements control.Backend.

@@ -18,11 +18,20 @@ import (
 
 func newHelper(t *testing.T, idle time.Duration, transportName string) *supervisor.Supervisor {
 	t.Helper()
+	return newHelperWithEnv(t, idle, transportName, nil)
+}
+
+func newHelperWithEnv(t *testing.T, idle time.Duration, transportName string, extra map[string]string) *supervisor.Supervisor {
+	t.Helper()
 	exe, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
 	}
 	dir := t.TempDir()
+	env := map[string]string{"GO_WANT_HELPER": "1"}
+	for key, value := range extra {
+		env[key] = value
+	}
 	return supervisor.New(supervisor.Options{
 		Manifest: manifest.Manifest{
 			Contract:  manifest.Contract,
@@ -34,7 +43,7 @@ func newHelper(t *testing.T, idle time.Duration, transportName string) *supervis
 			Health:    "/api/v1/status",
 			Quit:      "/api/v1/quit",
 			OpenPath:  "/",
-			Env:       map[string]string{"GO_WANT_HELPER": "1"},
+			Env:       env,
 		},
 		Origin:       "127.0.0.1:12345",
 		Transport:    transportName,
@@ -46,6 +55,37 @@ func newHelper(t *testing.T, idle time.Duration, transportName string) *supervis
 		IdleTimeout:  idle,
 		Log:          slog.New(slog.NewTextHandler(io.Discard, nil)),
 	})
+}
+
+func TestCloseIsTerminalDuringStop(t *testing.T) {
+	sup := newHelperWithEnv(t, 0, "unix", map[string]string{"GO_WANT_SLOW_QUIT": "1"})
+	sup.Start("test")
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := sup.WaitReady(ctx); err != nil {
+		t.Fatalf("WaitReady: %v", err)
+	}
+
+	done := make(chan struct{})
+	go func() {
+		sup.Close()
+		close(done)
+	}()
+	deadline := time.Now().Add(2 * time.Second)
+	for sup.Status().State != supervisor.StateStopping && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if got := sup.Status().State; got != supervisor.StateStopping {
+		t.Fatalf("state before late Start = %s, want stopping", got)
+	}
+	sup.Start("late")
+	<-done
+	time.Sleep(100 * time.Millisecond)
+
+	st := sup.Status()
+	if st.State != supervisor.StateStopped || st.PID != 0 {
+		t.Fatalf("late Start revived a closed supervisor: %+v", st)
+	}
 }
 
 func TestSupervisorStartsReadyAndStops(t *testing.T) {
@@ -166,7 +206,11 @@ func TestHelperProcess(t *testing.T) {
 	mux.HandleFunc("/api/v1/quit", func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusAccepted)
 		go func() {
-			time.Sleep(20 * time.Millisecond)
+			delay := 20 * time.Millisecond
+			if os.Getenv("GO_WANT_SLOW_QUIT") == "1" {
+				delay = 300 * time.Millisecond
+			}
+			time.Sleep(delay)
 			_ = srv.Close()
 		}()
 	})
